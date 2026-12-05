@@ -131,6 +131,9 @@ class Engine:
             self.store.update(task_id, config=config.model_dump(mode="json"))
             if config.skip_checks:
                 booking = 'unchecked'
+            elif config.reservation_mode == 'preconfirmed':
+                booking = 'preconfirmed'
+                self.log(task_id, '预约处理为“我已预约/无需预约”：跳过自动预约检查与办理，购买资格仍由京东结算页校验', 'warning')
             elif fresh.reservation_required:
                 self.state(task_id, Status.RESERVING, "商品需要预约，正在确认并办理预约")
                 booking = await adapter.reserve(config)
@@ -142,7 +145,13 @@ class Engine:
             self.store.update(task_id, baseline=baseline)
             self.state(task_id, Status.CART, '正在准备购物车入口；无需条件核对模式不核对商品数量' if config.skip_checks else "正在将精确规格加入购物车，并确认数量为 1")
             await adapter.prepare_cart(config)
-            message = '无需条件核对模式：等待设定时间，平台预约和库存要求仍由京东决定' if config.skip_checks else "开抢提醒已设置，已在购物车等待；资格在结算时校验" if booking == "reminder_set" else "无需预约，已在购物车等待抢购时间" if booking == "not_required" else "预约已确认，已在购物车等待抢购时间"
+            messages = {
+                'unchecked': '无需条件核对模式：等待设定时间，平台预约和库存要求仍由京东决定',
+                'preconfirmed': '已按你的确认跳过预约办理，已在购物车等待抢购时间；资格由结算时校验',
+                'reminder_set': '开抢提醒已设置，已在购物车等待；资格在结算时校验',
+                'not_required': '无需预约，已在购物车等待抢购时间',
+            }
+            message = messages.get(booking, '预约已确认，已在购物车等待抢购时间')
             self.state(task_id, Status.SCHEDULED, message)
             self.log(task_id, f"实际抢购区间 {config.purchase_start.isoformat(timespec='milliseconds')} 至 {config.purchase_end.isoformat(timespec='milliseconds')}；提前 {config.advance_ms} 毫秒，持续 {config.window_seconds} 秒")
             if hasattr(adapter, 'prepare_checkout') and self.now() < config.purchase_start:

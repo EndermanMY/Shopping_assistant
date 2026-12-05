@@ -61,6 +61,9 @@ class TaskConfig(BaseModel):
     max_total_cents: int | None = Field(default=None, gt=0, le=100_000_000)
     ignore_price: bool = Field(default=False, strict=True)
     skip_checks: bool = Field(default=False, strict=True)
+    # auto: 程序自行检查/办理预约；preconfirmed: 用户确认已预约（或该商品无需预约），
+    # 跳过自动预约办理。两种模式都不替代京东在结算页的资格校验。
+    reservation_mode: Literal['auto', 'preconfirmed'] = 'auto'
     address_hint: str = Field(default='', max_length=120)
     window_seconds: int = Field(default=60, ge=1, le=86400, strict=True)
 

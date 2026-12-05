@@ -2,10 +2,11 @@ import asyncio
 from datetime import datetime, timedelta
 
 import pytest
+from pydantic import ValidationError
 
 from assistant.adapters.jd import allowed_url, money_cents, parse_product, resolve_source
 from assistant.engine import Engine
-from assistant.models import CHINA, Checkout, NeedsHuman, NotReady, OrderResult, Status
+from assistant.models import CHINA, Checkout, NeedsHuman, NotReady, OrderResult, Status, TaskConfig
 from assistant.store import Store
 
 
@@ -14,6 +15,7 @@ class FakeAdapter:
         self.clicks = 0
         self.checkouts = 0
         self.verifications = 0
+        self.reserves = 0
         self.problem = None
         self.result = OrderResult(outcome="created", message="已确认", order_id="123456789012", sku="100327520619", total_cents=269900, payment_entered=True)
         self.not_ready = 0
@@ -24,7 +26,7 @@ class FakeAdapter:
         return config.product
 
     async def reserve(self, config):
-        pass
+        self.reserves += 1
 
     async def baseline(self, config):
         return ["111111111111"]
@@ -308,3 +310,51 @@ async def test_reset_reserves_worker_until_order_check_finishes(store, config):
     result = await reset
     assert result['status'] == Status.STOPPED
     assert adapter.clicks == 0 and not engine.busy
+
+
+def reservable(config):
+    """A slot whose reservation window has already closed, as reported in issue #3."""
+    return config.model_copy(update={"product": config.product.model_copy(update={
+        "reservation_required": True,
+        "reservation_end": "2026-10-30T09:55:00+08:00",
+    })})
+
+
+async def test_auto_reservation_mode_reserves_when_page_requires_it(store, config):
+    assert config.reservation_mode == "auto"
+    adapter = FakeAdapter()
+    task, _ = await execute(store, reservable(config), adapter)
+    assert adapter.reserves == 1
+    assert task["config"]["reservation_mode"] == "auto"
+    assert task["status"] == Status.SUCCEEDED
+
+
+async def test_preconfirmed_reservation_mode_skips_automatic_reservation(store, config):
+    adapter = FakeAdapter()
+    cfg = reservable(config).model_copy(update={"reservation_mode": "preconfirmed"})
+    task, _ = await execute(store, cfg, adapter)
+    assert adapter.reserves == 0
+    assert task["config"]["reservation_mode"] == "preconfirmed"
+    assert task["status"] == Status.SUCCEEDED
+
+
+async def test_preconfirmed_reservation_mode_still_verifies_order(store, config):
+    adapter = FakeAdapter()
+    cfg = reservable(config).model_copy(update={"reservation_mode": "preconfirmed"})
+    task, _ = await execute(store, cfg, adapter)
+    assert adapter.checkouts == 1 and adapter.clicks == 1 and adapter.verifications == 1
+    assert task["result"]["order_id"] == "123456789012"
+
+
+@pytest.mark.parametrize("value", ["manual", "confirmed", "", None, True])
+def test_reservation_mode_rejects_unknown_values(config, value):
+    payload = config.model_dump(mode="json")
+    payload["reservation_mode"] = value
+    with pytest.raises(ValidationError):
+        TaskConfig(**payload)
+
+
+def test_missing_reservation_mode_defaults_to_auto(config):
+    payload = config.model_dump(mode="json")
+    payload.pop("reservation_mode")
+    assert TaskConfig(**payload).reservation_mode == "auto"
