@@ -358,7 +358,8 @@ class JDAdapter:
             return state
         now = datetime.now(CHINA)
         if config.product.reservation_end and now >= datetime.fromisoformat(config.product.reservation_end):
-            raise NeedsHuman("预约已截止，当前账号未确认预约资格")
+            raise NeedsHuman("预约已截止且页面未显示已预约状态；如你确认已经预约或该商品无需预约，"
+                             "请在任务中选择“预约处理：我已预约/无需预约”后重新启用")
         if config.product.reservation_start and now < datetime.fromisoformat(config.product.reservation_start):
             raise NeedsHuman("预约尚未开始，请在预约开放后恢复")
         names = {"立即预约", "预约抢购", "设置开抢提醒", "设置提醒"}
